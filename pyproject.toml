@@ -19,6 +19,7 @@ dev = [
     "scipy>=1.11",
     "pandas>=2.0",
     "scikit-learn>=1.3",
+    "statsmodels>=0.14",
 ]
 
 [tool.hatch.build.targets.wheel]
