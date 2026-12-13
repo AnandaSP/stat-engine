@@ -167,3 +167,40 @@ def test_did_requires_four_cells() -> None:
     )
     with pytest.raises(ValidationError):
         DifferenceInDifferences().validate(data)
+
+
+def test_did_cluster_robust_df_matches_statsmodels_with_few_clusters() -> None:
+    try:
+        import numpy as np  # noqa: PLC0415
+        import statsmodels.api as sm  # noqa: PLC0415
+    except ImportError:
+        pytest.skip("statsmodels unavailable")
+
+    data = _build_balanced_panel(
+        n_units_per_group=5,
+        time_points=(0, 1),
+        treat_times=(0.0, 0.0),
+        control_times=(0.0, 0.0),
+        post_times={1},
+        effect_by_time={1: 0.25},
+        seed=17,
+    )
+    result = DifferenceInDifferences(cluster_by_unit=True).run(data)
+    assert result.degrees_of_freedom == (9.0,)
+    assert any("clusters" in warning.lower() for warning in result.warnings)
+
+    treat = np.asarray(data.treatment_group, dtype=float)
+    post = np.asarray(data.post_period, dtype=float)
+    design = np.column_stack([np.ones_like(treat), treat, post, treat * post])
+    sm_fit = sm.OLS(np.asarray(data.outcome, dtype=float), design).fit(
+        cov_type="cluster",
+        cov_kwds={"groups": np.asarray(data.unit_id, dtype=int)},
+        use_t=True,
+    )
+    assert result.statistic == pytest.approx(float(sm_fit.tvalues[3]), rel=1e-10)
+    assert result.p_value == pytest.approx(float(sm_fit.pvalues[3]), rel=1e-10)
+    ci = result.confidence_interval
+    assert ci is not None
+    ci_ref = sm_fit.conf_int()[3]
+    assert ci.lower == pytest.approx(float(ci_ref[0]), rel=1e-8)
+    assert ci.upper == pytest.approx(float(ci_ref[1]), rel=1e-8)

@@ -121,3 +121,48 @@ def test_assumptions_listed_in_metadata() -> None:
     text = " ".join(assumptions).lower()
     assert "exclusion" in text
     assert "relevance" in text
+
+
+def test_twosls_standard_error_matches_structural_residual_and_statsmodels() -> None:
+    import numpy as np  # noqa: PLC0415
+
+    from stat_engine.causal.instrumental_variables._iv import (  # noqa: PLC0415
+        fit_two_stage_least_squares,
+    )
+
+    data = _synthetic_iv(n=500, beta=2.0, pi=1.5, seed=42)
+    fit = fit_two_stage_least_squares(data)
+    result = TwoStageLeastSquares().run(data)
+
+    # Independent hand calculation using structural residuals y - X @ beta.
+    y = np.asarray(data.outcome, dtype=float)
+    d = np.asarray(data.endogenous, dtype=float)
+    z = np.asarray(data.instruments[0], dtype=float)
+    w = np.asarray(data.controls[0], dtype=float)
+    ones = np.ones_like(y)
+    x_actual = np.column_stack([ones, d, w])
+    z_mat = np.column_stack([ones, z, w])
+    pz = z_mat @ np.linalg.inv(z_mat.T @ z_mat) @ z_mat.T
+    x_pz_x = x_actual.T @ pz @ x_actual
+    beta_ref = np.linalg.solve(x_pz_x, x_actual.T @ pz @ y)
+    structural_resid = y - x_actual @ beta_ref
+    sigma2 = float(np.dot(structural_resid, structural_resid) / (len(y) - 3))
+    se_ref = float(np.sqrt(sigma2 * np.linalg.inv(x_pz_x)[1, 1]))
+
+    assert fit.endogenous_coefficient == pytest.approx(float(beta_ref[1]), rel=1e-12)
+    assert fit.endogenous_standard_error == pytest.approx(se_ref, rel=1e-12)
+    assert fit.t_statistic == pytest.approx(float(beta_ref[1]) / se_ref, rel=1e-12)
+    assert result.p_value is not None
+    assert result.p_value > 0.0  # StudentT.sf avoids 1 - cdf cancellation to 0.0
+
+    try:
+        from statsmodels.sandbox.regression.gmm import IV2SLS  # noqa: PLC0415
+    except ImportError:
+        return
+    sm_fit = IV2SLS(y, x_actual, z_mat).fit()
+    assert fit.endogenous_coefficient == pytest.approx(
+        float(sm_fit.params[1]), rel=1e-10
+    )
+    assert fit.endogenous_standard_error == pytest.approx(
+        float(sm_fit.bse[1]), rel=1e-10
+    )

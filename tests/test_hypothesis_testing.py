@@ -149,8 +149,21 @@ def test_welch_identical_constant_groups() -> None:
 
 def test_welch_zero_variance_different_means() -> None:
     result = WelchTTest().run(([1.0, 1.0, 1.0], [4.0, 4.0, 4.0]))
-    assert result.p_value == pytest.approx(0.0)
-    assert result.statistic is not None and result.statistic < 0.0
+    assert result.statistic is None
+    assert result.p_value is None
+    assert result.metadata["rejected_null"] is None
+    assert any("undefined" in warning.lower() for warning in result.warnings)
+
+
+def test_welch_extreme_t_matches_scipy_without_cancellation() -> None:
+    stats = _require_scipy_stats()
+    first = [100.0 + 0.01 * i for i in range(40)]
+    second = [0.0 + 0.01 * i for i in range(40)]
+    ours = WelchTTest().run((first, second))
+    reference = stats.ttest_ind(first, second, equal_var=False)
+    assert ours.p_value is not None
+    assert ours.p_value > 0.0
+    assert ours.p_value == pytest.approx(float(reference.pvalue), rel=1e-6)
 
 
 def test_welch_one_sided_and_alpha() -> None:

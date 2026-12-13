@@ -259,11 +259,11 @@ def _leaf_tau(
     treatment: Sequence[int],
     outcome: Sequence[float],
     indices: Sequence[int],
-) -> float:
+) -> float | None:
     treated = [outcome[i] for i in indices if treatment[i] == 1]
     control = [outcome[i] for i in indices if treatment[i] == 0]
     if len(treated) < 1 or len(control) < 1:
-        return 0.0
+        return None
     return sum(treated) / len(treated) - sum(control) / len(control)
 
 
@@ -278,9 +278,9 @@ def _build_honest_tree(
     rng: random.Random,
     feature_subset: Sequence[int],
 ) -> _CausalTreeNode:
+    """Build tree partition from ``indices`` without populating leaf estimates."""
     node = _CausalTreeNode(indices=list(indices))
     if max_depth <= 0 or len(indices) < 2 * min_leaf:
-        node.tau = _leaf_tau(treatment, outcome, indices)
         return node
     best_score = -1.0
     best: tuple[int, float, list[int], list[int]] | None = None
@@ -295,12 +295,13 @@ def _build_honest_tree(
             continue
         tau_l = _leaf_tau(treatment, outcome, left)
         tau_r = _leaf_tau(treatment, outcome, right)
+        if tau_l is None or tau_r is None:
+            continue
         score = abs(tau_l - tau_r)
         if score > best_score:
             best_score = score
             best = (feature, split, left, right)
     if best is None:
-        node.tau = _leaf_tau(treatment, outcome, indices)
         return node
     feature, split, left, right = best
     node.split_feature = feature
@@ -328,16 +329,53 @@ def _build_honest_tree(
     return node
 
 
+def _route_leaf(
+    node: _CausalTreeNode,
+    features: np.ndarray,
+    index: int,
+) -> _CausalTreeNode:
+    current = node
+    while (
+        current.split_feature is not None
+        and current.split_value is not None
+        and current.left is not None
+        and current.right is not None
+    ):
+        left = current.left
+        right = current.right
+        if features[index, current.split_feature] <= current.split_value:
+            current = left
+        else:
+            current = right
+    return current
+
+
+def _populate_honest_leaves(
+    root: _CausalTreeNode,
+    treatment: Sequence[int],
+    outcome: Sequence[float],
+    features: np.ndarray,
+    estimation_indices: Sequence[int],
+) -> None:
+    """Estimate leaf treatment effects solely from the held-out estimation sample."""
+    buckets: dict[int, tuple[_CausalTreeNode, list[int]]] = {}
+    for index in estimation_indices:
+        leaf = _route_leaf(root, features, index)
+        key = id(leaf)
+        if key not in buckets:
+            buckets[key] = (leaf, [])
+        buckets[key][1].append(index)
+    for leaf, leaf_indices in buckets.values():
+        leaf.tau = _leaf_tau(treatment, outcome, leaf_indices)
+
+
 def _predict_tree(
     node: _CausalTreeNode,
     features: np.ndarray,
     index: int,
-) -> float:
-    if node.split_feature is None or node.left is None or node.right is None:
-        return node.tau if node.tau is not None else 0.0
-    if features[index, node.split_feature] <= node.split_value:
-        return _predict_tree(node.left, features, index)
-    return _predict_tree(node.right, features, index)
+) -> float | None:
+    leaf = _route_leaf(node, features, index)
+    return leaf.tau
 
 
 def fit_causal_forest_predictions(
@@ -357,28 +395,64 @@ def fit_causal_forest_predictions(
     array = np.column_stack([np.asarray(column, dtype=float) for column in predictors])
     if max_features is None:
         max_features = max(1, int(math.sqrt(n_features)))
-    predictions = np.zeros(n_obs, dtype=float)
+    prediction_sums = np.zeros(n_obs, dtype=float)
+    prediction_counts = np.zeros(n_obs, dtype=int)
+    skipped_single_arm = 0
+    half = n_obs // 2
     for _ in range(n_trees):
-        bootstrap = [rng.randrange(n_obs) for _ in range(n_obs)]
+        perm = rng.sample(range(n_obs), n_obs)
+        split_indices = perm[:half]
+        estimation_indices = perm[half:]
         subset = rng.sample(range(n_features), min(max_features, n_features))
         tree = _build_honest_tree(
             data.treatment,
             data.outcome,
             array,
-            bootstrap,
+            split_indices,
             max_depth=max_depth,
             min_leaf=min_leaf,
             rng=rng,
             feature_subset=subset,
         )
+        _populate_honest_leaves(
+            tree,
+            data.treatment,
+            data.outcome,
+            array,
+            estimation_indices,
+        )
         for index in range(n_obs):
-            predictions[index] += _predict_tree(tree, array, index)
-    predictions /= n_trees
-    meta = {
+            estimate = _predict_tree(tree, array, index)
+            if estimate is None:
+                skipped_single_arm += 1
+            else:
+                prediction_sums[index] += estimate
+                prediction_counts[index] += 1
+    valid_mask = prediction_counts > 0
+    if np.any(valid_mask):
+        fallback = float(
+            np.mean(prediction_sums[valid_mask] / prediction_counts[valid_mask])
+        )
+    else:
+        overall = _leaf_tau(data.treatment, data.outcome, range(n_obs))
+        fallback = 0.0 if overall is None else overall
+    predictions = np.where(
+        valid_mask,
+        np.divide(
+            prediction_sums,
+            prediction_counts,
+            out=np.zeros_like(prediction_sums),
+            where=valid_mask,
+        ),
+        fallback,
+    )
+    meta: dict[str, object] = {
         "n_trees": n_trees,
         "max_depth": max_depth,
         "min_leaf_size": min_leaf,
         "max_features_per_split": max_features,
+        "honest_splitting": True,
+        "single_arm_leaf_predictions_skipped": skipped_single_arm,
         "seeded": seeded,
         "seed": used_seed,
     }
@@ -488,7 +562,8 @@ def causal_ml_result(
         },
         "cate": {
             "individual_predictions": bundle.individual_effects,
-            "supports_ite": True,
+            "supports_cate": True,
+            "supports_ite": False,
         },
         CausalEvidenceKind.OBSERVED_ASSOCIATION.value: dict(observed_association),
         CausalEvidenceKind.IDENTIFYING_ASSUMPTION.value: (

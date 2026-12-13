@@ -229,7 +229,9 @@ class StatisticalTestResult(AnalysisResult):
             "confidence_interval": interval,
             "sample_size": self.sample_size,
             "assumptions": list(self.assumptions),
-            "diagnostics": {key: thaw_json(value) for key, value in diagnostics.items()},
+            "diagnostics": {
+                key: thaw_json(value) for key, value in diagnostics.items()
+            },
             "warnings": base["warnings"],
             "interpretation": base["interpretation"],
             "metadata": base["metadata"],

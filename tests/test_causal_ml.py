@@ -127,3 +127,49 @@ def test_bootstrap_uncertainty_optional() -> None:
     assert ci["level"] == 0.95
     assert ci["lower"] <= _ate(result) <= ci["upper"]
     assert abs(_ate(result) - true_ate) < 0.4
+
+
+def test_causal_forest_single_arm_leaf_returns_none() -> None:
+    from stat_engine.causal_ml._causal_ml import _leaf_tau  # noqa: PLC0415
+
+    assert _leaf_tau([1, 1, 1], [1.0, 2.0, 3.0], [0, 1, 2]) is None
+    assert _leaf_tau([0, 0, 0], [1.0, 2.0, 3.0], [0, 1, 2]) is None
+    assert _leaf_tau([1, 0], [5.0, 2.0], [0, 1]) == pytest.approx(3.0)
+
+
+def test_causal_forest_honest_splitting_and_no_ite_claim() -> None:
+    import numpy as np  # noqa: PLC0415
+
+    from stat_engine.causal_ml._causal_ml import (  # noqa: PLC0415
+        _build_honest_tree,
+        _populate_honest_leaves,
+        _predict_tree,
+    )
+
+    data, _, _ = _heterogeneous_sample(n=200, seed=11)
+    result = CausalForest(n_trees=20, seed=5).run(data)
+    evidence = result.metadata["evidence"]
+    assert evidence["cate"]["supports_ite"] is False
+    assert evidence["cate"]["supports_cate"] is True
+    assert evidence["forest"]["honest_splitting"] is True
+    assert "ITE" not in evidence["also_supports"]
+
+    # Verify leaf estimates come solely from the held-out estimation sample.
+    features = np.array([[0.0], [0.0], [1.0], [1.0], [0.0], [0.0], [1.0], [1.0]])
+    treatment = [1, 0, 1, 0, 1, 0, 1, 0]
+    # Split sample has effects +10 / -10; estimation sample has effects +2 / +4.
+    outcome = [10.0, 0.0, 0.0, 10.0, 2.0, 0.0, 4.0, 0.0]
+    tree = _build_honest_tree(
+        treatment,
+        outcome,
+        features,
+        [0, 1, 2, 3],
+        max_depth=2,
+        min_leaf=2,
+        rng=random.Random(0),
+        feature_subset=[0],
+    )
+    assert _predict_tree(tree, features, 0) is None
+    _populate_honest_leaves(tree, treatment, outcome, features, [4, 5, 6, 7])
+    assert _predict_tree(tree, features, 0) == pytest.approx(2.0)
+    assert _predict_tree(tree, features, 2) == pytest.approx(4.0)

@@ -77,7 +77,10 @@ def test_tukey_hsd_roughly_matches_scipy() -> None:
     ref_q = float(reference.statistic.max())
     ref_p = float(reference.pvalue.min())
     assert ours.statistic == pytest.approx(ref_q, rel=0.2)
-    assert ours.p_value == pytest.approx(ref_p, abs=0.06)
+    assert ours.p_value is None
+    assert ours.diagnostics["min_pairwise_p_value"] == pytest.approx(ref_p, abs=0.06)
+    assert isinstance(ours.diagnostics["pairwise"], tuple)
+    assert len(ours.diagnostics["pairwise"]) == 6
 
 
 def test_one_way_constant_groups() -> None:

@@ -253,19 +253,17 @@ def fit_two_stage_least_squares(
         include_intercept=True,
     )
     y = np.asarray(sample.outcome, dtype=float)
-    z_matrix = build_design_matrix(
-        _instrument_predictors(sample),
+    x_actual = build_design_matrix(
+        [list(sample.endogenous)] + _list_controls(sample),
         include_intercept=True,
     )
-    x_matrix = build_design_matrix(structural_predictors, include_intercept=True)
-    gram_w = z_matrix.T @ z_matrix
-    projection = z_matrix @ np.linalg.inv(gram_w) @ z_matrix.T
-    xz = x_matrix.T @ projection @ x_matrix
-    xzy = x_matrix.T @ projection @ y
+    x_hat = build_design_matrix(structural_predictors, include_intercept=True)
+    xz = x_hat.T @ x_hat
+    xzy = x_hat.T @ y
     coefficients = np.linalg.solve(xz, xzy)
-    fitted = x_matrix @ coefficients
-    residuals = y - fitted
-    n, k = x_matrix.shape
+    fitted_structural = x_actual @ coefficients
+    residuals = y - fitted_structural
+    n, k = x_actual.shape
     df = n - k
     if df <= 0:
         raise ValidationError(
@@ -283,7 +281,7 @@ def fit_two_stage_least_squares(
     else:
         t_stat = coef / se
         dist = StudentT(float(df))
-        p_value = 2.0 * (1.0 - dist.cdf(abs(t_stat)))
+        p_value = 2.0 * dist.sf(abs(t_stat))
         p_value = max(0.0, min(1.0, p_value))
     critical = StudentT(float(df)).ppf(0.5 + confidence_level / 2.0)
     interval = ConfidenceInterval(
@@ -407,6 +405,12 @@ def iv_statistical_result(
         estimand_description=estimand_description,
         first_stage=fit.first_stage,
     )
+    all_warnings = list(warnings)
+    if fit.t_statistic != 0.0 and fit.p_value == 0.0:
+        all_warnings.append(
+            "Student-t tail probability underflowed below float64 precision; "
+            "reported p_value is 0.0."
+        )
     return StatisticalTestResult(
         algorithm_name=algorithm_name,
         statistic=fit.t_statistic,
@@ -418,7 +422,7 @@ def iv_statistical_result(
         null_hypothesis="Structural coefficient on the endogenous regressor is zero.",
         alternative_hypothesis="Non-zero causal slope on the endogenous regressor.",
         diagnostics=diagnostics,
-        warnings=tuple(warnings),
+        warnings=tuple(all_warnings),
         interpretation=interpretation,
         metadata={
             "evidence": evidence,

@@ -104,6 +104,22 @@ class StudentT:
             return 1.0 - tail
         return tail
 
+    def sf(self, x: object) -> float:
+        """Return ``P(X > x)`` directly to avoid ``1 - cdf`` cancellation."""
+        point = real_point(x)
+        if point == float("-inf"):
+            return 1.0
+        if point == float("inf"):
+            return 0.0
+        z_score = (point - self.loc) / self.scale
+        if z_score == 0.0:
+            return 0.5
+        argument = self.df / (self.df + z_score * z_score)
+        tail = 0.5 * Beta(self.df / 2.0, 0.5).cdf(argument)
+        if z_score > 0.0:
+            return tail
+        return 1.0 - tail
+
     def ppf(self, probability: object) -> float:
         """Return the quantile of ``probability``."""
         level = probability_argument(probability)

@@ -11,10 +11,8 @@ def ols_diagnostics(fit: OlsFit) -> dict[str, object]:
     """Residual summaries and leverage on the design."""
     residuals = np.asarray(fit.residuals, dtype=float)
     design = np.asarray(fit.design_matrix, dtype=float)
-    gram = design.T @ design
-    precision = np.linalg.inv(gram)
-    hat = design @ precision @ design.T
-    leverages = np.diag(hat)
+    q_matrix, _ = np.linalg.qr(design, mode="reduced")
+    leverages = np.sum(q_matrix * q_matrix, axis=1)
     return {
         "residual_mean": float(np.mean(residuals)),
         "residual_standard_deviation": float(np.std(residuals, ddof=0)),

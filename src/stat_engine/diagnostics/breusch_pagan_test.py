@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from stat_engine.core.algorithm import Algorithm
+from stat_engine.core.algorithm import StatisticalAlgorithm
 from stat_engine.core.errors import ValidationError
-from stat_engine.core.results import AnalysisResult
+from stat_engine.core.results import StatisticalTestResult
 from stat_engine.diagnostics._heteroskedasticity import breusch_pagan_statistic
 from stat_engine.diagnostics._ols_context import ols_diagnostic_context, require_ols_fit
-from stat_engine.diagnostics._result import diagnostic_result
+from stat_engine.diagnostics._result import diagnostic_test_result
 from stat_engine.regression.linear._ols import OlsFit
 
 
@@ -20,7 +20,7 @@ def _require_alpha(alpha: object) -> float:
     return value
 
 
-class BreuschPaganTest(Algorithm[OlsFit, AnalysisResult]):
+class BreuschPaganTest(StatisticalAlgorithm[OlsFit]):
     """Koenker robust LM test on squared residuals (auxiliary regression only)."""
 
     name = "breusch_pagan_test"
@@ -31,7 +31,7 @@ class BreuschPaganTest(Algorithm[OlsFit, AnalysisResult]):
     def validate(self, data: object) -> None:
         require_ols_fit(data)
 
-    def execute(self, data: object) -> AnalysisResult:
+    def execute(self, data: object) -> StatisticalTestResult:
         fit = require_ols_fit(data)
         context = ols_diagnostic_context(fit)
         statistic, p_value, degrees = breusch_pagan_statistic(context)
@@ -48,8 +48,18 @@ class BreuschPaganTest(Algorithm[OlsFit, AnalysisResult]):
             "alpha": self.alpha,
             "test_variant": "koenker_robust_lm",
         }
-        return diagnostic_result(
+        return diagnostic_test_result(
             self.name,
+            statistic=statistic,
+            p_value=p_value,
+            degrees_of_freedom=(float(degrees),),
+            sample_size=fit.n_observations,
+            null_hypothesis="Error variance is homoskedastic across regressors.",
+            alternative_hypothesis="Error variance depends on the regressors.",
+            assumptions=(
+                "Linear conditional mean specification is adequate.",
+                "Asymptotic chi-square calibration of the Koenker LM statistic.",
+            ),
             evidence=evidence,
             limitations=(
                 "The Breusch--Pagan LM screen uses an auxiliary regression "

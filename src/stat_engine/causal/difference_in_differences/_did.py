@@ -38,6 +38,7 @@ class DidInference:
     coefficient_names: tuple[str, ...]
     cell_means: dict[str, float]
     n_observations: int
+    n_clusters: int | None = None
 
 PARALLEL_TRENDS = (
     "Parallel trends (counterfactual stability): absent treatment, treated and "
@@ -252,11 +253,12 @@ def did_coefficient_inference(
     index = _interaction_index(fit)
     design = np.asarray(fit.design_matrix, dtype=float)
     residuals = np.asarray(fit.residuals, dtype=float)
+    n_clusters: int | None = None
     if data.unit_id is not None and cluster_by_unit:
         clusters = np.asarray(data.unit_id, dtype=int)
         covariance = cluster_robust_covariance(design, residuals, clusters)
-        g = len(np.unique(clusters))
-        df = max(g - fit.n_parameters, 1.0)
+        n_clusters = len(np.unique(clusters))
+        df = float(n_clusters - 1)
         inference_kind = "cluster_robust_by_unit"
     else:
         classic = ols_inference(fit, confidence_level=confidence_level)
@@ -276,7 +278,7 @@ def did_coefficient_inference(
         )
     t_stat = coefficient / standard_error
     distribution = StudentT(df)
-    p_value = 2.0 * (1.0 - distribution.cdf(abs(t_stat)))
+    p_value = 2.0 * distribution.sf(abs(t_stat))
     p_value = max(0.0, min(1.0, p_value))
     critical = distribution.ppf(0.5 + confidence_level / 2.0)
     margin = critical * standard_error
@@ -296,6 +298,7 @@ def did_coefficient_inference(
         coefficient_names=fit.coefficient_names,
         cell_means=cell_means(data),
         n_observations=fit.n_observations,
+        n_clusters=n_clusters,
     )
 
 
@@ -392,6 +395,17 @@ def did_statistical_result(
     meta = {"evidence": evidence, "identifies_causal_effect": False}
     if diagnostics:
         meta["diagnostics"] = dict(diagnostics)
+    all_warnings = list(warnings)
+    if inference.n_clusters is not None and inference.n_clusters < 20:
+        all_warnings.append(
+            f"Cluster-robust inference with {inference.n_clusters} clusters "
+            "may have distorted finite-sample size and interval coverage."
+        )
+    if inference.t_statistic != 0.0 and p_value == 0.0:
+        all_warnings.append(
+            "Student-t tail probability underflowed below float64 precision; "
+            "reported p_value is 0.0."
+        )
     return StatisticalTestResult(
         algorithm_name=algorithm_name,
         statistic=inference.t_statistic,
@@ -408,7 +422,7 @@ def did_statistical_result(
             "Treated units experience a different post-versus-pre change."
         ),
         diagnostics={} if diagnostics is None else dict(diagnostics),
-        warnings=tuple(warnings),
+        warnings=tuple(all_warnings),
         interpretation=interpretation,
         metadata=meta,
     )

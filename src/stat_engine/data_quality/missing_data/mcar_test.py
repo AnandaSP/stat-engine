@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import math
 
-from stat_engine.core.algorithm import Algorithm
-from stat_engine.core.results import AnalysisResult
-from stat_engine.data_quality.missing_data._result import diagnosis_result
+from stat_engine.core.algorithm import StatisticalAlgorithm
+from stat_engine.core.results import StatisticalTestResult
+from stat_engine.data_quality.missing_data._result import DIAGNOSIS_LIMITATION
 from stat_engine.data_quality.missing_data._table import (
     BlankStringPolicy,
     FrameCopy,
@@ -35,7 +35,7 @@ from stat_engine.distributions.continuous.student_t import StudentT
 _ALPHA = 0.05
 
 
-class MCARTest(Algorithm[object, AnalysisResult]):
+class MCARTest(StatisticalAlgorithm[object]):
     """Screen numeric columns for mean shifts tied to other columns' gaps.
 
     ``metadata["evidence"]["alpha"]`` is the screening cutoff, 0.05.
@@ -55,7 +55,7 @@ class MCARTest(Algorithm[object, AnalysisResult]):
         """Raise ``ValidationError`` when ``data`` is not a usable frame."""
         read_frame(data, blanks=self.blanks)
 
-    def execute(self, data: object) -> AnalysisResult:
+    def execute(self, data: object) -> StatisticalTestResult:
         """Return Welch screening comparisons for a validated frame."""
         frame = read_frame(data, blanks=self.blanks)
         comparisons = _comparisons(frame)
@@ -79,18 +79,44 @@ class MCARTest(Algorithm[object, AnalysisResult]):
             limitations.append(
                 "No numeric column had two large enough groups to compare."
             )
-        return diagnosis_result(
-            self.name,
-            blanks=self.blanks,
-            original_missing_count=missing_cells(frame),
-            limitations=tuple(limitations),
+        original_missing = missing_cells(frame)
+        evidence: dict[str, object] = {
+            "method": "welch_mean_screening",
+            "alpha": _ALPHA,
+            "departure_screen": bool(flagged),
+            "comparison_count": len(comparisons),
+            "comparisons": tuple(comparisons),
+        }
+        return StatisticalTestResult(
+            algorithm_name=self.name,
+            statistic=None,
+            p_value=None,
+            sample_size=frame.row_count if frame.row_count >= 1 else None,
+            null_hypothesis=(
+                "Observed numeric column means do not differ between missing and "
+                "observed rows of other columns."
+            ),
+            alternative_hypothesis=(
+                "At least one numeric column mean differs by another column's "
+                "missingness indicator."
+            ),
+            assumptions=(
+                "Pairwise Welch t-test screen across numeric columns (not Little's "
+                "MCAR test).",
+                "No multiplicity adjustment is applied across pairwise comparisons.",
+            ),
+            diagnostics=evidence,
             warnings=warnings,
-            evidence={
-                "method": "welch_mean_screening",
-                "alpha": _ALPHA,
-                "departure_screen": bool(flagged),
-                "comparison_count": len(comparisons),
-                "comparisons": tuple(comparisons),
+            metadata={
+                "modifies_dataset": False,
+                "identifies_issue": False,
+                "blank_policy": self.blanks.value,
+                "number_changed": 0,
+                "columns_affected": (),
+                "original_missing_count": original_missing,
+                "resulting_missing_count": original_missing,
+                "limitations": (DIAGNOSIS_LIMITATION, *limitations),
+                "evidence": evidence,
             },
         )
 
@@ -172,8 +198,8 @@ def _welch(
     if degrees is None:
         probability = None
     else:
-        tail = StudentT(degrees).cdf(abs(statistic))
-        probability = min(1.0, max(0.0, 2.0 * (1.0 - tail)))
+        tail = StudentT(degrees).sf(abs(statistic))
+        probability = min(1.0, max(0.0, 2.0 * tail))
     return {
         "missing_column": missing_name,
         "compared_column": outcome_name,

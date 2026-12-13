@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from stat_engine.core.algorithm import Algorithm
+from stat_engine.core.algorithm import StatisticalAlgorithm
 from stat_engine.core.errors import ValidationError
-from stat_engine.core.results import AnalysisResult
+from stat_engine.core.results import StatisticalTestResult
 from stat_engine.diagnostics._autocorrelation import ljung_box_statistic
 from stat_engine.diagnostics._ols_context import ols_diagnostic_context, require_ols_fit
-from stat_engine.diagnostics._result import diagnostic_result
+from stat_engine.diagnostics._result import diagnostic_test_result
 from stat_engine.diagnostics.breusch_pagan_test import _require_alpha
 from stat_engine.regression.linear._ols import OlsFit
 
 
-class LjungBoxTest(Algorithm[OlsFit, AnalysisResult]):
+class LjungBoxTest(StatisticalAlgorithm[OlsFit]):
     """Ljung--Box Q test on residual autocorrelation."""
 
     name = "ljung_box_test"
@@ -26,7 +26,7 @@ class LjungBoxTest(Algorithm[OlsFit, AnalysisResult]):
     def validate(self, data: object) -> None:
         require_ols_fit(data)
 
-    def execute(self, data: object) -> AnalysisResult:
+    def execute(self, data: object) -> StatisticalTestResult:
         fit = require_ols_fit(data)
         context = ols_diagnostic_context(fit)
         statistic, p_value = ljung_box_statistic(context.residuals, lags=self.lags)
@@ -42,8 +42,23 @@ class LjungBoxTest(Algorithm[OlsFit, AnalysisResult]):
             "lags": float(self.lags),
             "alpha": self.alpha,
         }
-        return diagnostic_result(
+        return diagnostic_test_result(
             self.name,
+            statistic=statistic,
+            p_value=p_value,
+            degrees_of_freedom=(float(self.lags),),
+            sample_size=fit.n_observations,
+            null_hypothesis=(
+                f"Residual autocorrelations up to lag {self.lags} are jointly zero."
+            ),
+            alternative_hypothesis=(
+                f"At least one residual autocorrelation up to lag {self.lags} "
+                "is non-zero."
+            ),
+            assumptions=(
+                "Residuals are ordered in meaningful time sequence.",
+                "Asymptotic chi-square calibration of the portmanteau Q statistic.",
+            ),
             evidence=evidence,
             limitations=(
                 "Residuals are tested in the order supplied; "

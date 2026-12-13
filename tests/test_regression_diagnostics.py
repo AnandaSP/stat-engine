@@ -178,3 +178,24 @@ def test_dfbetas_algorithm_wraps_kernel() -> None:
     wrapped = Dfbetas().run(fit).metadata["evidence"]["dfbetas"]
     kernel = dfbetas(context)
     assert wrapped[0] == pytest.approx(kernel[0].tolist(), rel=1e-12)
+
+
+def test_diagnostic_tests_return_statistical_test_result() -> None:
+    from stat_engine.core import StatisticalTestResult  # noqa: PLC0415
+
+    fit = _fixture_fit()
+    bp = BreuschPaganTest().run(fit)
+    white = WhiteTest().run(fit)
+    dw = DurbinWatsonTest().run(fit)
+    lb = LjungBoxTest(lags=3).run(fit)
+
+    for res in (bp, white, dw, lb):
+        assert isinstance(res, StatisticalTestResult)
+        assert res.metadata["identifies_issue"] is False
+        assert res.statistic == pytest.approx(res.metadata["evidence"]["statistic"])
+
+    for res in (bp, white, lb):
+        assert res.p_value == pytest.approx(res.metadata["evidence"]["p_value"])
+        assert len(res.degrees_of_freedom) == 1
+
+    assert dw.p_value is None

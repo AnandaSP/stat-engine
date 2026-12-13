@@ -23,7 +23,7 @@ def hypothesis_test_result(
     null_hypothesis: str,
     alternative: Alternative,
     alpha: float,
-    p_value: float,
+    p_value: float | None,
     statistic: float | None = None,
     degrees_of_freedom: Sequence[float] = (),
     effect_size: EffectSize | None = None,
@@ -33,16 +33,32 @@ def hypothesis_test_result(
     diagnostics: Mapping[str, object] | None = None,
     warnings: Sequence[str] = (),
     metadata: Mapping[str, object] | None = None,
+    interpretation: str | None = None,
 ) -> StatisticalTestResult:
     """Return a :class:`StatisticalTestResult` with hypothesis-test fields set."""
     significance = require_significance_level(alpha)
+    rejected = None if p_value is None else reject_null(p_value, alpha=significance)
     details: dict[str, object] = {
         "alpha": significance,
         "alternative": alternative.value,
-        "rejected_null": reject_null(p_value, alpha=significance),
+        "rejected_null": rejected,
     }
     if metadata is not None:
         details.update(metadata)
+    if interpretation is None:
+        if p_value is None:
+            resolved_interpretation = (
+                f"No single p-value is reported for {test_name}; "
+                "inspect diagnostics and warnings."
+            )
+        else:
+            resolved_interpretation = interpretation_at_alpha(
+                p_value=p_value,
+                alpha=significance,
+                null_hypothesis=null_hypothesis,
+            )
+    else:
+        resolved_interpretation = interpretation
     return StatisticalTestResult(
         algorithm_name=test_name,
         statistic=statistic,
@@ -56,11 +72,7 @@ def hypothesis_test_result(
         alternative_hypothesis=_alternative_text(alternative),
         diagnostics={} if diagnostics is None else dict(diagnostics),
         warnings=warnings,
-        interpretation=interpretation_at_alpha(
-            p_value=p_value,
-            alpha=significance,
-            null_hypothesis=null_hypothesis,
-        ),
+        interpretation=resolved_interpretation,
         metadata=details,
     )
 

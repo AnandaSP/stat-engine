@@ -6,6 +6,8 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+import numpy as np
+
 from stat_engine.causal._causal import (
     CONSISTENCY,
     SUTVA,
@@ -19,8 +21,8 @@ from stat_engine.core.results import (
     ConfidenceInterval,
     StatisticalTestResult,
 )
-from stat_engine.regression.linear._inference import ols_inference
-from stat_engine.regression.linear._ols import fit_ols
+from stat_engine.distributions.continuous.student_t import StudentT
+from stat_engine.regression.linear._ols import OlsFit, fit_ols
 
 _MIN_LOCAL = 8
 _DEFAULT_BANDWIDTH_FACTOR = 1.84
@@ -198,6 +200,30 @@ def naive_outcome_jump(
     return sum(above) / len(above) - sum(below) / len(below)
 
 
+def _treatment_index(fit: OlsFit) -> int:
+    for index, name in enumerate(fit.coefficient_names):
+        if name == "x2":
+            return index
+    raise ValidationError(
+        "treatment jump coefficient not found in local RDD design",
+        field="data",
+    )
+
+
+def _hc1_covariance(design: np.ndarray, residuals: np.ndarray) -> np.ndarray:
+    n, k = design.shape
+    df = n - k
+    if df <= 0:
+        raise ValidationError(
+            "insufficient degrees of freedom for local RDD inference",
+            field="bandwidth",
+        )
+    bread = np.linalg.inv(design.T @ design)
+    weighted = design * (residuals[:, None] ** 2)
+    meat = weighted.T @ design
+    return np.asarray((n / df) * (bread @ meat @ bread), dtype=float)
+
+
 def fit_local_polynomial_rdd(
     data: RegressionDiscontinuityData,
     *,
@@ -234,32 +260,27 @@ def fit_local_polynomial_rdd(
         [xs, [float(t) for t in ts], interaction],
         include_intercept=True,
     )
-    inference = ols_inference(fit, confidence_level=confidence_level)
-    treat_index = 2
+    treat_index = _treatment_index(fit)
+    design = np.asarray(fit.design_matrix, dtype=float)
+    residuals = np.asarray(fit.residuals, dtype=float)
+    n_local, n_params = design.shape
+    df = float(n_local - n_params)
+    hc1_cov = _hc1_covariance(design, residuals)
     coef = float(fit.coefficients[treat_index])
-    standard_errors = _float_list(
-        inference["standard_errors"],
-        field="standard_errors",
-    )
-    t_statistics = _float_list(inference["t_statistics"], field="t_statistics")
-    p_values = _float_list(inference["p_values"], field="p_values")
-    ci_list = inference["confidence_intervals"]
-    if not isinstance(ci_list, list):
-        raise ValidationError("invalid confidence intervals", field="ci")
-    ci_dict = ci_list[treat_index]
-    if not isinstance(ci_dict, dict):
-        raise ValidationError("invalid confidence interval", field="ci")
-    se = standard_errors[treat_index]
-    t_stat = t_statistics[treat_index]
-    p_value = p_values[treat_index]
+    se = math.sqrt(max(float(hc1_cov[treat_index, treat_index]), 0.0))
+    if se <= 0.0:
+        t_stat = 0.0
+        p_value = 1.0
+    else:
+        t_stat = coef / se
+        dist = StudentT(df)
+        p_value = max(0.0, min(1.0, 2.0 * dist.sf(abs(t_stat))))
+    critical = StudentT(df).ppf(0.5 + confidence_level / 2.0)
+    margin = critical * se
     interval = ConfidenceInterval(
-        lower=_float_field(ci_dict["lower"], field="ci_lower"),
-        upper=_float_field(ci_dict["upper"], field="ci_upper"),
+        lower=coef - margin,
+        upper=coef + margin,
         level=confidence_level,
-    )
-    df = _float_field(
-        inference["residual_degrees_of_freedom"],
-        field="residual_degrees_of_freedom",
     )
     below = sum(1 for x in xs if x < 0.0)
     above = sum(1 for x in xs if x > 0.0)
@@ -315,8 +336,12 @@ def rdd_evidence(
             "implemented": True,
             "name": "local_linear_sharp_rdd",
             "description": (
-                "Local linear regression with treatment and interaction in bandwidth."
+                "Local linear regression with rectangular (uniform) kernel, "
+                "treatment-by-running interaction, and HC1 robust standard errors."
             ),
+            "kernel": "rectangular_uniform",
+            "bandwidth_rule": "heuristic_1.84_sd_abs_centered_n_minus_quarter",
+            "standard_error_type": "hc1_heteroskedasticity_robust",
             "bandwidth": fit.bandwidth,
             "cutoff": fit.cutoff,
         },
@@ -350,6 +375,12 @@ def rdd_statistical_result(
     )
     running_diag = diagnostics or {}
     evidence = rdd_evidence(fit, running_assessment=running_diag)
+    all_warnings = list(warnings)
+    if fit.t_statistic != 0.0 and fit.p_value == 0.0:
+        all_warnings.append(
+            "Student-t tail probability underflowed below float64 precision; "
+            "reported p_value is 0.0."
+        )
     return StatisticalTestResult(
         algorithm_name=algorithm_name,
         statistic=fit.t_statistic,
@@ -361,7 +392,7 @@ def rdd_statistical_result(
         null_hypothesis="No outcome discontinuity at the cutoff.",
         alternative_hypothesis="Outcome jumps at the cutoff in the local window.",
         diagnostics=dict(running_diag),
-        warnings=tuple(warnings),
+        warnings=tuple(all_warnings),
         interpretation=interpretation,
         metadata={
             "evidence": evidence,

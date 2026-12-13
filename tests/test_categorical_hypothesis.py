@@ -91,6 +91,14 @@ def test_mcnemar_exact_binomial() -> None:
     assert ours.p_value == pytest.approx(float(reference.pvalue))
 
 
+def test_mcnemar_equal_discordant_counts_with_continuity_correction() -> None:
+    table = [[10, 20], [20, 30]]
+    for exact in (True, False):
+        result = McNemarTest(exact=exact, correction=True).run(table)
+        assert result.statistic == pytest.approx(0.0)
+        assert result.p_value == pytest.approx(1.0)
+
+
 def test_cochran_q_formula() -> None:
     stats = _require_scipy_stats()
     matrix = [

@@ -23,9 +23,12 @@ class PostHocTests(HypothesisTest):
     """Tukey-Kramer honestly significant difference comparisons.
 
     ``data`` is the same tuple-of-groups input as :class:`OneWayAnova`.
-    Pairwise mean differences, standard errors, and p-values are returned in
-    ``diagnostics``. The omnibus ``p_value`` is the minimum pairwise p-value;
-    ``statistic`` is the largest pairwise ``|difference| / SE``.
+    Pairwise mean differences, standard errors, and Tukey-adjusted p-values
+    are returned in ``diagnostics["pairwise"]``. Because post-hoc comparisons
+    evaluate a family of pairwise contrasts rather than one pre-specified
+    hypothesis, ``p_value`` on the result is ``None``; ``statistic`` is the
+    largest pairwise ``|difference| / SE`` and ``diagnostics["min_pairwise_p_value"]``
+    records the smallest pairwise p-value for reference.
 
     Tail probabilities for the studentized range use a fixed-seed Monte Carlo
     estimator (not ``scipy.stats``).
@@ -114,7 +117,7 @@ class PostHocTests(HypothesisTest):
             null_hypothesis="All pairwise mean differences are zero.",
             alternative=self.alternative,
             alpha=self.alpha,
-            p_value=minimum_p,
+            p_value=None,
             statistic=max_ratio,
             degrees_of_freedom=(float(treatments), error_df),
             sample_size=int(summary["sample_size"]),
@@ -124,9 +127,14 @@ class PostHocTests(HypothesisTest):
             ),
             diagnostics={
                 "pairwise": pairwise,
+                "min_pairwise_p_value": minimum_p,
                 "mean_square_error": mse,
                 "monte_carlo_replicates": self.monte_carlo_replicates,
             },
             warnings=warnings,
             metadata={"method": "tukey_kramer"},
+            interpretation=(
+                "Tukey-Kramer pairwise comparisons are reported in "
+                "diagnostics['pairwise']; no single omnibus p_value is set."
+            ),
         )

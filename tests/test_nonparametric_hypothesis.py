@@ -156,3 +156,19 @@ def test_average_rank_hand_example() -> None:
 def test_mann_whitney_invalid_input() -> None:
     with pytest.raises(ValidationError, match="pair"):
         MannWhitneyUTest().run([1.0, 2.0])
+
+
+def test_mann_whitney_unbalanced_sizes_uses_asymptotic() -> None:
+    stats = _require_scipy_stats()
+    first = [1.0, 2.0, 3.0, 4.0, 5.0]
+    second = [10.0 + float(i) for i in range(30)]
+    ours = MannWhitneyUTest().run((first, second))
+    reference = stats.mannwhitneyu(first, second, method="asymptotic")
+    assert ours.diagnostics["p_value_method"] == "asymptotic"
+    assert ours.statistic == pytest.approx(float(reference.statistic))
+    assert ours.p_value == pytest.approx(float(reference.pvalue), rel=1e-6)
+
+    large_second = [100.0 + float(i) for i in range(500)]
+    large = MannWhitneyUTest().run((first, large_second))
+    assert large.diagnostics["p_value_method"] == "asymptotic"
+    assert large.p_value is not None and large.p_value > 0.0

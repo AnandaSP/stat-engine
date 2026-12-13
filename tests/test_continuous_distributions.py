@@ -211,6 +211,19 @@ def test_invalid_evaluation_points_are_rejected() -> None:
         distribution.sample(-1)
 
 
+def test_student_t_sf_avoids_cancellation_and_matches_scipy() -> None:
+    try:
+        from scipy import stats  # noqa: PLC0415
+    except ImportError:
+        pytest.skip("scipy.stats unavailable")
+
+    for df, x in ((100.0, 15.0), (500.0, 25.0), (498.0, 37.76), (10.0, -5.0)):
+        ours = StudentT(df).sf(x)
+        expected = float(stats.t.sf(x, df))
+        assert ours > 0.0
+        assert ours == pytest.approx(expected, rel=1e-6)
+
+
 def _compare(
     distribution: Any,
     reference: Any,

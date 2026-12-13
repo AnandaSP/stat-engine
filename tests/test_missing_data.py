@@ -128,8 +128,14 @@ def test_mcar_screen_is_not_a_causal_claim() -> None:
 
 
 def test_mcar_screen_is_empty_when_nothing_is_missing() -> None:
+    from stat_engine.core import StatisticalTestResult  # noqa: PLC0415
+
     result = MCARTest().run(pd.DataFrame({"age": [1.0, 2.0], "income": [3.0, 4.0]}))
 
+    assert isinstance(result, StatisticalTestResult)
+    assert result.metadata["identifies_issue"] is False
+    assert result.statistic is None
+    assert result.p_value is None
     assert _evidence(result)["comparison_count"] == 0
     assert _evidence(result)["departure_screen"] is False
 

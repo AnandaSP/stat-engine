@@ -115,3 +115,46 @@ def test_sharp_assignment_validation() -> None:
     )
     with pytest.raises(ValidationError):
         RegressionDiscontinuity(cutoff=1.5).validate(data)
+
+
+def test_rdd_hc1_robust_se_matches_statsmodels_and_documents_estimator() -> None:
+    try:
+        import numpy as np  # noqa: PLC0415
+        import statsmodels.api as sm  # noqa: PLC0415
+    except ImportError:
+        pytest.skip("statsmodels unavailable")
+
+    rng = random.Random(29)
+    running: list[float] = []
+    outcome: list[float] = []
+    for _ in range(300):
+        x = rng.uniform(-2.0, 2.0)
+        treat = 1 if x >= 0.0 else 0
+        # Deliberately heteroskedastic noise across the cutoff.
+        sigma = 0.8 if treat else 0.15
+        y = 1.0 + 0.5 * x + 1.2 * treat + rng.gauss(0.0, sigma)
+        running.append(x)
+        outcome.append(y)
+    data = RegressionDiscontinuityData(running=tuple(running), outcome=tuple(outcome))
+    bandwidth = 1.0
+    result = RegressionDiscontinuity(cutoff=0.0, bandwidth=bandwidth).run(data)
+    estimator = result.metadata["evidence"]["estimator"]
+    assert estimator["kernel"] == "rectangular_uniform"
+    assert estimator["standard_error_type"] == "hc1_heteroskedasticity_robust"
+    assert "bandwidth_rule" in estimator
+
+    local_idx = [i for i, x in enumerate(running) if abs(x) <= bandwidth + 1e-12]
+    xs = np.array([running[i] for i in local_idx], dtype=float)
+    ys = np.array([outcome[i] for i in local_idx], dtype=float)
+    ts = np.array([1.0 if x >= 0.0 else 0.0 for x in xs], dtype=float)
+    design = np.column_stack([np.ones_like(xs), xs, ts, ts * xs])
+    sm_fit = sm.OLS(ys, design).fit(cov_type="HC1", use_t=True)
+
+    assert _local_effect(result) == pytest.approx(float(sm_fit.params[2]), rel=1e-10)
+    assert result.statistic == pytest.approx(float(sm_fit.tvalues[2]), rel=1e-10)
+    assert result.p_value == pytest.approx(float(sm_fit.pvalues[2]), rel=1e-10)
+    ci = result.confidence_interval
+    assert ci is not None
+    ci_ref = sm_fit.conf_int()[2]
+    assert ci.lower == pytest.approx(float(ci_ref[0]), rel=1e-8)
+    assert ci.upper == pytest.approx(float(ci_ref[1]), rel=1e-8)

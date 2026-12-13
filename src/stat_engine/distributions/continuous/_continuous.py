@@ -233,7 +233,7 @@ def _gamma_continued_fraction(shape: float, value: float) -> float:
 def _beta_front(value: float, left: float, right: float) -> float:
     log_base = (
         left * math.log(value)
-        + right * math.log(1.0 - value)
+        + right * math.log1p(-value)
         - math.lgamma(left)
         - math.lgamma(right)
         + math.lgamma(left + right)

@@ -6,7 +6,6 @@ import math
 
 from stat_engine.core.errors import ValidationError
 from stat_engine.core.results import StatisticalTestResult
-from stat_engine.distributions.continuous.normal import Normal
 from stat_engine.estimation._sample import require_numeric_sample, require_two_samples
 from stat_engine.hypothesis_testing._base import HypothesisTest
 from stat_engine.hypothesis_testing._hypothesis import Alternative
@@ -47,7 +46,12 @@ class MannWhitneyUTest(HypothesisTest):
             )
         require_two_samples(data[0], data[1], min_size=1)
 
-    def execute(self, data: tuple[object, object]) -> StatisticalTestResult:
+    def execute(self, data: object) -> StatisticalTestResult:
+        if not isinstance(data, tuple) or len(data) != 2:
+            raise ValidationError(
+                "data must be a pair of numeric samples",
+                field="data",
+            )
         first, missing_first = require_numeric_sample(
             data[0],
             min_size=1,
@@ -148,7 +152,7 @@ class MannWhitneyUTest(HypothesisTest):
 def _choose_mann_whitney_method(n1: int, n2: int, has_ties: bool) -> str:
     if has_ties:
         return "asymptotic"
-    if n1 > 8 and n2 > 8:
+    if n1 > 8 or n2 > 8:
         return "asymptotic"
     return "exact"
 
@@ -177,4 +181,4 @@ def _mann_whitney_asymptotic_p_value(
 
 
 def _normal_sf(z_score: float) -> float:
-    return 1.0 - Normal().cdf(z_score)
+    return 0.5 * math.erfc(z_score / math.sqrt(2.0))

@@ -68,7 +68,12 @@ class WelchTTest(HypothesisTest):
             )
         require_two_samples(data[0], data[1], min_size=2)
 
-    def execute(self, data: tuple[object, object]) -> StatisticalTestResult:
+    def execute(self, data: object) -> StatisticalTestResult:
+        if not isinstance(data, tuple) or len(data) != 2:
+            raise ValidationError(
+                "data must be a pair of numeric samples",
+                field="data",
+            )
         first, missing_first = require_numeric_sample(
             data[0],
             min_size=2,
@@ -118,6 +123,11 @@ class WelchTTest(HypothesisTest):
             df,
             alternative=self.alternative,
         )
+        if t_statistic is not None and t_statistic != 0.0 and p_value == 0.0:
+            warnings.append(
+                "Student-t tail probability underflowed below float64 precision; "
+                "reported p_value is 0.0."
+            )
 
         confidence_interval: ConfidenceInterval | None = None
         if self.alternative is Alternative.TWO_SIDED and std_error > 0.0:
@@ -195,28 +205,20 @@ def _welch_p_value(
     df: float,
     *,
     alternative: Alternative,
-) -> tuple[float, float]:
+) -> tuple[float | None, float | None]:
     """Return ``(t_statistic, p_value)`` using :class:`StudentT` tail probabilities."""
     if std_error == 0.0:
         if difference == 0.0:
-            t_statistic = 0.0
-            if alternative is Alternative.TWO_SIDED:
-                return t_statistic, 1.0
-            return t_statistic, 1.0
-        t_statistic = math.copysign(1.0e100, difference)
-        if alternative is Alternative.TWO_SIDED:
-            return t_statistic, 0.0
-        if alternative is Alternative.GREATER:
-            return t_statistic, 0.0 if difference > 0.0 else 1.0
-        return t_statistic, 0.0 if difference < 0.0 else 1.0
+            return 0.0, 1.0
+        return None, None
 
     t_statistic = difference / std_error
     distribution = StudentT(df)
     if alternative is Alternative.TWO_SIDED:
-        tail = 1.0 - distribution.cdf(abs(t_statistic))
+        tail = distribution.sf(abs(t_statistic))
         return t_statistic, min(1.0, 2.0 * tail)
     if alternative is Alternative.GREATER:
-        return t_statistic, 1.0 - distribution.cdf(t_statistic)
+        return t_statistic, distribution.sf(t_statistic)
     return t_statistic, distribution.cdf(t_statistic)
 
 
@@ -245,7 +247,7 @@ def _numerical_warnings(
         )
     elif std_error == 0.0:
         messages.append(
-            "Standard error is zero because variances vanish; treating "
-            "the test as perfectly discriminating.",
+            "Standard error is zero because both samples have zero variance "
+            "while their means differ; t statistic and p-value are undefined.",
         )
     return tuple(messages)

@@ -70,7 +70,7 @@ class McNemarTest(HypothesisTest):
             )
 
         if self.correction:
-            numerator = abs(discordant_first - discordant_second) - 1.0
+            numerator = max(0.0, abs(discordant_first - discordant_second) - 1.0)
         else:
             numerator = float(discordant_first - discordant_second)
         statistic = numerator * numerator / discordant_total

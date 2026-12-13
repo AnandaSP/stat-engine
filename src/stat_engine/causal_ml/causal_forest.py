@@ -75,7 +75,10 @@ class CausalForest(Algorithm[PropensityCausalData, AnalysisResult]):
             base_ml=BaseMlModel.TREE_ENSEMBLE,
             treatment_model="binomial_glm_propensity",
             outcome_stage="Leaf-wise factual means by treatment arm (honest trees).",
-            effect_stage="Average leaf treatment contrast across bootstrapped trees.",
+            effect_stage=(
+                "Average honest leaf treatment contrast across sample-split trees "
+                "(omitting single-arm leaves)."
+            ),
         )
         bundle = CausalMlFitBundle(
             propensity=propensity,
@@ -89,10 +92,11 @@ class CausalForest(Algorithm[PropensityCausalData, AnalysisResult]):
             estimand=CausalMlEstimand.ATE,
             observed_association=association,
             method_description=(
-                "Causal forest with honest partitioning; per-unit predictions "
-                "approximate CATE/ITE."
+                "Causal forest with honest sample-split partitioning; per-unit "
+                "predictions estimate CATE (individual treatment effects are not "
+                "identified from a single factual outcome)."
             ),
             stages=stages,
             warnings=warnings,
-            extra_evidence={"also_supports": ("CATE", "ITE"), "forest": forest_meta},
+            extra_evidence={"also_supports": ("CATE",), "forest": forest_meta},
         )
